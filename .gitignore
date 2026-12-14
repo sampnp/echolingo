@@ -1,0 +1,41 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+venvs/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Node (frontend) ---
+node_modules/
+dist/
+
+# --- Private data: never commit voices, recordings or embeddings ---
+data/
+jobs/
+fixtures/private/
+*.wav
+*.mp3
+*.mp4
+*.m4a
+*.flac
+*.npy
+*.pt
+
+# --- Model weights and caches ---
+models/
+.cache/
+
+# --- Local databases and secrets ---
+*.sqlite
+*.db
+.env
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
