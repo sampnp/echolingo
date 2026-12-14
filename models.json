@@ -1,0 +1,93 @@
+{
+  "_comment": "Pinned model revisions. Weights are downloaded to ./models (git-ignored) by scripts/download_models.py and never committed.",
+  "models": {
+    "whisper-medium": {
+      "role": "Japanese speech recognition (and Whisper translate baseline)",
+      "source": "huggingface",
+      "repo_id": "Systran/faster-whisper-medium",
+      "revision": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+      "allow_patterns": [
+        "config.json",
+        "model.bin",
+        "tokenizer.json",
+        "vocabulary.txt"
+      ],
+      "download_mb": 1530.6,
+      "license": "MIT",
+      "requires_acceptance": false
+    },
+    "opus-mt-ja-en": {
+      "role": "Japanese to English text translation",
+      "source": "huggingface",
+      "repo_id": "Helsinki-NLP/opus-mt-ja-en",
+      "revision": "0770961a39ba6bd66305b149c3f4110bcafca2e6",
+      "allow_patterns": [
+        "config.json",
+        "generation_config.json",
+        "pytorch_model.bin",
+        "source.spm",
+        "target.spm",
+        "tokenizer_config.json",
+        "vocab.json"
+      ],
+      "download_mb": 306.4,
+      "license": "Apache-2.0",
+      "requires_acceptance": false
+    },
+    "xtts-v2": {
+      "role": "Zero-shot cross-lingual voice cloning TTS",
+      "source": "huggingface",
+      "repo_id": "coqui/XTTS-v2",
+      "revision": "6c2b0d75eae4b7047358e3b6bd9325f857d43f77",
+      "allow_patterns": [
+        "LICENSE.txt",
+        "config.json",
+        "dvae.pth",
+        "hash.md5",
+        "mel_stats.pth",
+        "model.pth",
+        "speakers_xtts.pth",
+        "vocab.json"
+      ],
+      "download_mb": 2086.6,
+      "license": "Coqui Public Model License 1.0.0 (non-commercial use only)",
+      "license_url": "https://coqui.ai/cpml",
+      "requires_acceptance": true
+    },
+    "ecapa-voxceleb": {
+      "role": "Speaker embeddings for similarity scoring",
+      "source": "huggingface",
+      "repo_id": "speechbrain/spkrec-ecapa-voxceleb",
+      "revision": "0f99f2d0ebe89ac095bcc5903c4dd8f72b367286",
+      "allow_patterns": [
+        "hyperparams.yaml",
+        "embedding_model.ckpt",
+        "mean_var_norm_emb.ckpt",
+        "classifier.ckpt",
+        "label_encoder.txt"
+      ],
+      "download_mb": 89.0,
+      "license": "Apache-2.0",
+      "requires_acceptance": false
+    },
+    "htdemucs": {
+      "role": "Vocal / accompaniment separation",
+      "source": "demucs",
+      "name": "htdemucs",
+      "package_version": "demucs==4.1.0",
+      "hf_repo_id": "adefossez/HTDemucs",
+      "revision": "cbc8a9b1a87023b7fd74e7b3412e6321c0eab003",
+      "download_mb": 84.0,
+      "license": "MIT (facebookresearch/demucs repository; the Hugging Face repo carries no licence tag)",
+      "requires_acceptance": false
+    },
+    "silero-vad": {
+      "role": "Voice activity detection",
+      "source": "bundled",
+      "package_version": "silero-vad==6.3",
+      "download_mb": 0,
+      "license": "MIT",
+      "requires_acceptance": false
+    }
+  }
+}
