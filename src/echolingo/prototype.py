@@ -1,8 +1,9 @@
-"""Command-line prototype (plan step V03): Japanese recording -> English speech in the
-speaker's own voice, with stage timings and peak memory.
+"""Command-line prototype: a recording in any language Whisper supports -> English speech
+in the speaker's own voice, with stage timings and peak memory.
 
 Usage:
-    uv run python -m echolingo.prototype INPUT [--out DIR] [--speakers 1|2] [--music] [--review]
+    uv run python -m echolingo.prototype INPUT [--source-lang xx] [--translator qwen|whisper|opus-mt]
+        [--compare-translators] [--speakers 1|2] [--music] [--review]
 
 Everything runs offline on CPU. Models are loaded one at a time and released
 before the next stage starts.
@@ -16,6 +17,7 @@ import json
 import platform
 import re
 import sys
+import unicodedata
 import time
 from datetime import datetime
 from pathlib import Path
@@ -25,12 +27,19 @@ import soundfile as sf
 
 from . import media
 from .ffmpeg_setup import register_ffmpeg_dlls
+from .languages import language_name
 from .paths import PROJECT_ROOT, configure_caches, go_offline, load_manifest
 from .profiling import Profiler, safe_ratio
 
 AI_LABEL = "AI-generated"
 LINE_PAUSE = 0.25        # seconds between sentences inside one line
 TURN_GAP = 0.30          # minimum silence between consecutive English lines
+MERGE_GAP = 0.8          # join same-speaker fragments separated by at most this pause (s)
+SENTENCE_END = (".", "!", "?", "。", "！", "？", "।", "؟", "…", "\"", "」", "』")
+
+
+class PipelineError(RuntimeError):
+    """The run cannot continue (no speech, unsupported translator for this language...)."""
 
 
 def _setup(threads: int) -> None:
@@ -71,19 +80,38 @@ def _words_to_lines(segments: list[dict], regions, n_speakers: int) -> list[dict
             if current is None or spk != current["speaker"]:
                 if current:
                     lines.append(current)
-                current = {"speaker": spk, "start": w["start"], "end": w["end"], "ja": ""}
+                current = {"speaker": spk, "start": w["start"], "end": w["end"], "src": ""}
             current["end"] = w["end"]
-            current["ja"] += w["word"]
+            current["src"] += w["word"]
         if current:
             lines.append(current)
     for i, ln in enumerate(lines):
         ln["id"] = i
-        ln["ja"] = ln["ja"].strip()
+        ln["src"] = ln["src"].strip()
         ln["start"], ln["end"] = round(ln["start"], 3), round(ln["end"], 3)
-    return [ln for ln in lines if ln["ja"]]
+    kept = [ln for ln in lines if ln["src"]]
+    # Whisper segments often break mid-sentence. Join a line to the previous one when the
+    # same person keeps talking, the pause is short and the previous line has no sentence end.
+    merged: list[dict] = []
+    for ln in kept:
+        prev = merged[-1] if merged else None
+        if (prev and prev["speaker"] == ln["speaker"] and ln["start"] - prev["end"] <= MERGE_GAP
+                and not prev["src"].rstrip().endswith(SENTENCE_END)):
+            joiner = "" if not prev["src"] or not ln["src"] or ln["src"][0] in "、，," else " "
+            prev["src"] = (prev["src"] + joiner + ln["src"]).strip()
+            prev["end"] = ln["end"]
+        else:
+            merged.append(dict(ln))
+    for i, ln in enumerate(merged):
+        ln["id"] = i
+    return merged
 
 
 def _normalise_en(text: str) -> str:
+    """Lowercase, strip accents (María -> maria), drop punctuation. Numbers are not normalised,
+    so "seven-thirty" vs "7.30" still counts as a difference."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
     text = text.lower().replace("’", "'")
     text = re.sub(r"[^a-z0-9' ]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
@@ -188,35 +216,84 @@ def run(args: argparse.Namespace) -> int:
                                         "references": {k: {kk: str(vv) if isinstance(vv, Path) else vv
                                                            for kk, vv in v.items()} for k, v in references.items()}})
 
-    # 4. Japanese transcription + Whisper translation baseline ---------------
+    # 4. Transcription in the source language (auto-detected) ---------------
     with prof.stage("transcribe"):
-        from .asr import load_whisper, transcribe, whisper_translate
+        from .asr import load_whisper, transcribe, whisper_translate_lines
 
         whisper = load_whisper(args.threads)
-        ja = transcribe(whisper, mono16, "ja")
-    lines = _words_to_lines(ja["segments"], regions, args.speakers)
-    _write_json(job / "transcript_ja.json", {**ja, "lines": lines})
-    with prof.stage("translate_whisper_baseline"):
-        baseline = whisper_translate(whisper, mono16, "ja")
-        del whisper
-        gc.collect()
-    _write_json(job / "translation_whisper_baseline.json", baseline)
+        tr = transcribe(whisper, mono16, args.source_lang)
+    lang = tr["language"]
+    print(f"  source language: {language_name(lang)} ({lang}, p={tr['language_probability']}"
+          f"{', forced' if tr['language_forced'] else ''})")
+    if lang == "en":
+        warnings.append("Source language detected as English; the output is a re-voiced English track.")
+    lines = _words_to_lines(tr["segments"], regions, args.speakers)
+    if not lines:
+        raise PipelineError("No words were recognised in the speech.")
+    _write_json(job / "transcript_source.json", {**tr, "lines": lines})
 
-    # 5. Text translation ----------------------------------------------------
-    with prof.stage("translate"):
-        from .mt import MarianTranslator
+    # 5. Translation into English --------------------------------------------
+    # With --asr-hint, Whisper's per-line speech translation is given to Qwen as a "draft" to
+    # cross-check, because the transcript can contain recognition errors.
+    translators = [args.translator] + ([t for t in ("qwen", "whisper", "opus-mt") if t != args.translator]
+                                       if args.compare_translators else [])
+    if "opus-mt" in translators and lang != "ja":
+        if args.translator == "opus-mt":
+            raise PipelineError(f"--translator opus-mt only supports Japanese, but the source is {lang}.")
+        translators.remove("opus-mt")
+    candidates: dict[str, list[str]] = {}
+    if "whisper" in translators or ("qwen" in translators and args.asr_hint):
+        with prof.stage("translate_whisper"):
+            wav16_lines, _ = media.read_mono(mono16)
+            candidates["whisper"] = whisper_translate_lines(whisper, wav16_lines, lines, lang)
+    del whisper
+    gc.collect()
+    if "qwen" in translators:
+        with prof.stage("translate_qwen"):
+            from .llm_translate import QwenTranslator
 
-        mt = MarianTranslator()
-        for ln, en in zip(lines, mt.translate([ln["ja"] for ln in lines])):
-            ln["en_machine"] = en
-            ln["en"] = en
-        del mt
-        gc.collect()
+            qwen = QwenTranslator(args.threads)
+            candidates["qwen"] = qwen.translate_lines(
+                [{"id": ln["id"], "speaker": ln["speaker"], "text": ln["src"],
+                  **({"draft": candidates["whisper"][i]} if args.asr_hint else {})}
+                 for i, ln in enumerate(lines)], lang)
+            del qwen
+            gc.collect()
+        if "whisper" in candidates:
+            for i, ln in enumerate(lines):
+                q, w = candidates["qwen"][i], candidates["whisper"][i]
+                if len(w.split()) >= 5 and len(q.split()) < 0.6 * len(w.split()):
+                    warnings.append(f"Line {ln['id']}: the LLM translation is much shorter than Whisper's draft; "
+                                    f"content may be missing (qwen: {q!r}; whisper: {w!r}).")
+    if "opus-mt" in translators:
+        with prof.stage("translate_opus-mt"):
+            from .mt import MarianTranslator
+
+            marian = MarianTranslator()
+            candidates["opus-mt"] = marian.translate([ln["src"] for ln in lines])
+            del marian
+            gc.collect()
+    for i, ln in enumerate(lines):
+        ln["en_candidates"] = {name: cand[i] for name, cand in candidates.items()}
+        ln["en_machine"] = candidates[args.translator][i]
+        ln["en"] = ln["en_machine"]
+    _write_json(job / "translations.json", {"source_language": lang, "used": args.translator,
+                                            "lines": [{"id": ln["id"], "src": ln["src"], **ln["en_candidates"]}
+                                                      for ln in lines]})
     edit_path = job / "english_lines.json"
-    _write_json(edit_path, [{"id": ln["id"], "speaker": ln["speaker"], "ja": ln["ja"],
+    _write_json(edit_path, [{"id": ln["id"], "speaker": ln["speaker"], "src": ln["src"],
                              "en_machine": ln["en_machine"], "en": ln["en"]} for ln in lines])
     for ln in lines:
-        print(f"  [{ln['start']:6.2f}] S{ln['speaker']}  {ln['ja']}  ->  {ln['en']}")
+        print(f"  [{ln['start']:6.2f}] S{ln['speaker']}  {ln['src']}  ->  {ln['en']}")
+
+    if args.stop_after == "translate":
+        _write_json(job / "report.json", {**report, "source_language": lang, "lines": lines,
+                                          "stages": prof.as_dicts(), "warnings": warnings,
+                                          "stopped_after": "translate"})
+        for w in warnings:
+            print("  -", w)
+        print(f"\nStopped after translation. Job folder: {job}")
+        return 0
 
     if args.review:  # user review time is excluded from stage timings
         input(f"\nEdit the \"en\" fields in {edit_path} if needed, save, then press Enter to synthesise... ")
@@ -376,8 +453,12 @@ def run(args: argparse.Namespace) -> int:
         "finished": datetime.now().isoformat(timespec="seconds"),
         "hardware": {"cpu": platform.processor(), "threads": args.threads},
         "models": {k: manifest[k].get("revision", manifest[k].get("package_version")) for k in
-                   ("whisper-medium", "opus-mt-ja-en", "xtts-v2", "ecapa-voxceleb", "silero-vad")
+                   ("whisper-medium", "xtts-v2", "ecapa-voxceleb", "silero-vad")
+                   + tuple({"qwen": "qwen2.5-7b-instruct", "opus-mt": "opus-mt-ja-en"}[t]
+                           for t in candidates if t != "whisper")
                    + (("htdemucs",) if args.music else ())},
+        "source_language": lang,
+        "source_language_probability": tr["language_probability"],
         "speakers": spk_info,
         "references": {s: {k: v for k, v in r.items() if not k.endswith("path")} for s, r in references.items()},
         "lines": lines,
@@ -415,12 +496,12 @@ def _write_markdown(path: Path, r: dict) -> None:
     t, m, ev = r["timing"], r["memory"], r["evaluation"]
     rows = "\n".join(f"| {s['stage']} | {s['seconds']:.2f} | {s['peak_rss_mib']:.0f} | {s['status']} |"
                      for s in r["stages"])
-    lines = "\n".join(f"| {ln['id']} | S{ln['speaker']} | {ln['start']:.2f} | {ln['ja']} | {ln['en']} |"
+    lines = "\n".join(f"| {ln['id']} | S{ln['speaker']} | {ln['start']:.2f} | {ln['src']} | {ln['en']} |"
                       for ln in r["lines"])
     sims = "\n".join(f"- {k}: {v}" for k, v in ev["speaker_similarity"]["scores"].items())
     path.write_text(f"""# EchoLingo run report
 
-Input: `{r['input']}` ({t['input_seconds']} s decoded). English output is **AI-generated**.
+Input: `{r['input']}` ({t['input_seconds']} s decoded), source language `{r['source_language']}`, translator `{r['settings']['translator']}`. English output is **AI-generated**.
 
 ## Stage timings
 
@@ -435,7 +516,7 @@ Input: `{r['input']}` ({t['input_seconds']} s decoded). English output is **AI-g
 
 ## Lines
 
-| # | Speaker | Start s | Japanese | English |
+| # | Speaker | Start s | Source | English |
 |---|---|---|---|---|
 {lines}
 
@@ -453,12 +534,23 @@ Input: `{r['input']}` ({t['input_seconds']} s decoded). English output is **AI-g
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="EchoLingo V03 prototype: Japanese audio/video -> English in the same voice")
+    p = argparse.ArgumentParser(description="EchoLingo prototype: speech in any language -> English in the same voice")
     p.add_argument("input", help="WAV, MP3, M4A or MP4 file (max 60 s, 100 MB)")
     p.add_argument("--out", help="job folder (default: jobs/<name>-<timestamp>)")
+    p.add_argument("--source-lang", default=None,
+                   help="source language code (e.g. ja, es, hi); default: auto-detect")
+    p.add_argument("--translator", choices=["qwen", "whisper", "opus-mt"], default="qwen",
+                   help="qwen: local LLM, any language, context-aware (default); whisper: Whisper speech "
+                        "translation per line; opus-mt: Japanese only")
+    p.add_argument("--asr-hint", action="store_true",
+                   help="give Qwen Whisper's speech translation as a draft to cross-check; helps when the "
+                        "transcript is poor (measured: Hindi), hurts when the draft is wrong (German, Russian)")
+    p.add_argument("--compare-translators", action="store_true",
+                   help="also run the other translators and save all candidates side by side")
     p.add_argument("--speakers", type=int, choices=[1, 2], default=1, help="number of voices to dub (default 1)")
     p.add_argument("--music", action="store_true", help="separate vocals from background music first")
     p.add_argument("--review", action="store_true", help="pause to edit the English text before synthesis")
+    p.add_argument("--stop-after", choices=["translate"], help="stop early (e.g. to check translations)")
     p.add_argument("--no-video", action="store_true", help="skip MP4 export")
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
@@ -470,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         return run(args)
-    except media.MediaError as e:
+    except (media.MediaError, PipelineError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
 

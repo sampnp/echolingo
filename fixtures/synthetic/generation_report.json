@@ -1,0 +1,48 @@
+{
+  "syn-hi": [
+    {
+      "sentence": 0,
+      "cer": 0.0,
+      "take": 1
+    },
+    {
+      "sentence": 1,
+      "cer": 0.088,
+      "take": 0
+    },
+    {
+      "sentence": 2,
+      "cer": 0.099,
+      "take": 1
+    }
+  ],
+  "syn-ru": [
+    {
+      "sentence": 0,
+      "cer": 0.0,
+      "take": 0
+    },
+    {
+      "sentence": 1,
+      "cer": 0.074,
+      "take": 2
+    },
+    {
+      "sentence": 2,
+      "cer": 0.0,
+      "take": 0
+    },
+    {
+      "sentence": 3,
+      "cer": 0.0,
+      "take": 0
+    }
+  ],
+  "syn-ar": [
+    {
+      "sentence": 0,
+      "cer": 0.029,
+      "take": 1
+    }
+  ]
+}

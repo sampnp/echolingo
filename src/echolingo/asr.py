@@ -13,8 +13,9 @@ def load_whisper(threads: int = 8):
     return WhisperModel(str(model_dir("whisper-medium")), device="cpu", compute_type="int8", cpu_threads=threads)
 
 
-def transcribe(model, wav_path: Path, language: str = "ja") -> dict:
-    """Transcribe with word timestamps. Returns segments, each with its words."""
+def transcribe(model, wav_path: Path, language: str | None = None) -> dict:
+    """Transcribe with word timestamps. ``language=None`` lets Whisper detect it.
+    Returns the detected language and segments, each with its words."""
     segments, info = model.transcribe(str(wav_path), language=language, task="transcribe", beam_size=5,
                                       word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
     out = []
@@ -25,14 +26,21 @@ def transcribe(model, wav_path: Path, language: str = "ja") -> dict:
                        "probability": round(w.probability, 3)} for w in (s.words or [])],
         })
     return {"language": info.language, "language_probability": round(info.language_probability, 3),
-            "duration": round(info.duration, 3), "segments": out}
+            "language_forced": language is not None, "duration": round(info.duration, 3), "segments": out}
 
 
-def whisper_translate(model, wav_path: Path, language: str = "ja") -> list[dict]:
-    """Whisper's built-in speech -> English translation (kept as a baseline)."""
-    segments, _ = model.transcribe(str(wav_path), language=language, task="translate", beam_size=5,
-                                   vad_filter=False, condition_on_previous_text=False)
-    return [{"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()} for s in segments]
+def whisper_translate_lines(model, wav16, lines: list[dict], language: str | None,
+                            sr: int = 16000, pad: float = 0.15) -> list[str]:
+    """Whisper's built-in speech -> English translation, run on each line's audio
+    separately so the result lines up with the dialogue lines (baseline translator)."""
+    out = []
+    for ln in lines:
+        a = max(0, int((ln["start"] - pad) * sr))
+        b = min(len(wav16), int((ln["end"] + pad) * sr))
+        segments, _ = model.transcribe(wav16[a:b], language=language, task="translate", beam_size=5,
+                                       vad_filter=False, condition_on_previous_text=False)
+        out.append(" ".join(s.text.strip() for s in segments).strip())
+    return out
 
 
 def transcribe_english(model, audio, beam_size: int = 5) -> str:

@@ -211,3 +211,39 @@ The clip is a public video of people who did not consent to voice cloning. You c
 2. **A garbled line ("Can I bidet?").** Found by having the computer *listen* to its own output. Fixed with verification and retries.
 3. **`_free()` didn't free memory.** `del x` inside a helper function only deletes the helper's own name for the object. The model stays alive while the caller still holds a reference. Fix: `del model` where it was created, then `gc.collect()`.
 4. **A wrong similarity reference.** The first version took the audio *span* from the first to the last reference clip, which in a dialogue includes the other speaker. Fix: embed exactly the audio XTTS was conditioned on.
+
+---
+
+## Step 4 — From Japanese-only to any language
+
+### What we did
+Made the pipeline language-independent, added a local large language model (LLM) as the translator, built multilingual test clips and measured three translators across six languages.
+
+### Concepts
+
+**Language identification.** Whisper's first decoding step predicts which language is being spoken, with a probability. It picked the right language in all 7 test clips (probabilities 0.89–1.00). Never hard-code what a model can detect, but allow an override (`--source-lang`) for when it's wrong.
+
+**Running an LLM on a CPU: GGUF and quantisation.** Qwen2.5-7B has about 7 billion parameters. At 16 bits each that's about 15 GB, too slow on a laptop CPU. **GGUF** is llama.cpp's file format for *quantised* models: Q4_K_M stores most weights in about 4 bits, so it's 4.7 GB and fast enough on CPU, at a small quality cost. `llama-cpp-python` is the Python wrapper around the llama.cpp engine.
+
+**Why an LLM translates better.** opus-mt translates each sentence alone. An instruction-tuned LLM gets the *whole conversation* plus rules ("keep names, numbers and negations", "don't merge lines"), so it can use context. ご一緒に became "with that" instead of "with me".
+
+**Structured output with a JSON schema.** LLMs sometimes skip items or add chatter. We ask for `{"translations": [{"id": 0, "en": "..."}, ...]}` and pass a JSON schema to llama.cpp, which *constrains the generation*: tokens that would break the schema can't be chosen. Exactly one entry per line comes back, in a machine-readable form. Temperature 0 makes it deterministic.
+
+**chrF: scoring a translation automatically.** chrF compares character n-grams (short chunks of letters) between the machine translation and a trusted reference translation, giving 0–100. It's forgiving of small word-form differences ("reserve" vs "reserved"), which suits translation. It needs a correct reference, so for synthetic clips we wrote the English first and translated *from* it. A **key-facts check** adds a targeted test: did the name, numbers, time and negation survive? Those are the errors that actually mislead a listener.
+
+**Cascaded pipelines and error propagation.** Our pipeline is a *cascade*: speech → text → translation → speech. Each stage only sees the previous stage's output. When Whisper misheard Hindi "seven-thirty", the translator faithfully translated the wrong words and even invented a plausible story ("a smoking section"). Measuring each stage separately (transcript CER, translation chrF, voice WER) shows *where* quality is lost.
+
+**Ablation.** To know whether an idea helps, change one thing at a time and measure:
+- v1 → v3 (fragments → whole sentences) fixed dropped content.
+- v3 → v2 (adding Whisper's draft) helped Hindi a lot but hurt German and Russian.
+
+So the draft became optional, not the default. Good ideas don't help everywhere; only measurement tells you where.
+
+**Small samples.** Each language had one paragraph. A 2–3 point chrF difference could flip with a different paragraph. Report numbers with their sample size and don't over-claim.
+
+### Problems we hit
+1. **Lines split mid-sentence.** Whisper's segments follow pauses, not grammar. Qwen translated only half of a split line. Fix: join same-speaker fragments until a sentence-final punctuation mark.
+2. **Garbled Hindi test audio.** XTTS babbles on very short sentences. Fix: best-of-4 takes chosen by character error rate, and very short sentences merged.
+3. **`\w` and Indian scripts.** In Python's regex, `\w` doesn't match combining vowel signs (Unicode category "Mn"), so cleaning Hindi text with it deleted parts of words. Fix: remove characters by Unicode category (`P*` punctuation, `S*` symbols).
+4. **Overconfident ASR.** We hoped Whisper's word confidence would tell us when to trust the transcript, but its wrong Hindi words still scored about 0.85–0.89. A model's confidence isn't the same as being correct.
+5. **A false "second speaker" warning.** One synthetic voice split into two groups that still had 0.64 similarity. Real different people scored 0.11–0.17, so the rule now also requires a low between-group similarity.

@@ -23,6 +23,8 @@ dependencies = [
     # Text translation models (MarianMT opus-mt-ja-en)
     "transformers>=4.57,<5",  # 5.x breaks XTTS-v2 generation in coqui-tts 0.28.0 (past_key_values is None)
     "sentencepiece",
+    # Local LLM runtime (llama.cpp) for multilingual translation with Qwen2.5-7B-Instruct GGUF
+    "llama-cpp-python",
     # Speaker embeddings for similarity scoring
     "speechbrain",
     # Evaluation and profiling
@@ -37,10 +39,16 @@ dev = ["pytest"]
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
 torchaudio = { index = "pytorch-cpu" }
+llama-cpp-python = { index = "llama-cpp-cpu" }
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "llama-cpp-cpu"
+url = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 explicit = true
 
 [build-system]

@@ -4,6 +4,8 @@
 > - Use Python 3.11 managed by `uv` (the ML stack does not support Python 3.14).
 > - Transcribe with a larger Whisper model and translate the Japanese text with a dedicated local translation model; keep Whisper's built-in translation as a measured baseline.
 > - Keep the voice model behind an adapter so XTTS-v2 (non-commercial licence) can be compared with an MIT-licensed alternative.
+>
+> **Scope revision 2 (2026-12-15): any major language → English.** Japanese is only the first experiment. The source language is auto-detected by Whisper (or forced with `--source-lang`), and the default translator is a local multilingual LLM (Qwen2.5-7B-Instruct, GGUF, llama.cpp) that translates the whole dialogue with context. opus-mt-ja-en remains as a Japanese-only baseline and Whisper's speech translation as a language-independent baseline. Wherever this plan says "Japanese", read "the source language". Evaluation must cover several languages, not only Japanese.
 
 **Goal** — Build a local command-line tool that turns a short Japanese recording into intelligible English speech that sounds recognisably like the consenting speaker. Accept audio or video. Judge the project by the audio and the evidence behind it. Exact voice matching, emotion transfer and video synchronisation are outside the acceptance criteria.
 

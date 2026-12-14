@@ -132,8 +132,11 @@ def assign_speakers(regions: list[Region], wav16: np.ndarray, encoder: SpeakerEn
     for r in regions:
         r.speaker = remap[r.speaker]
 
+    # Flag a second voice only when the two groups are clearly different people: measured
+    # different-speaker pairs score ~0.1-0.2 here, while one synthetic voice split in two scored 0.64.
     possible_second = bool(
         two_stats.get("within_mean") is not None
+        and two_stats["between_mean"] < 0.35
         and two_stats["within_mean"] - two_stats["between_mean"] >= 0.2
     )
     return {

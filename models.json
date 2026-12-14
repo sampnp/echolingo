@@ -17,7 +17,7 @@
       "requires_acceptance": false
     },
     "opus-mt-ja-en": {
-      "role": "Japanese to English text translation",
+      "role": "Japanese to English text translation (Japanese-only baseline)",
       "source": "huggingface",
       "repo_id": "Helsinki-NLP/opus-mt-ja-en",
       "revision": "0770961a39ba6bd66305b149c3f4110bcafca2e6",
@@ -33,6 +33,21 @@
       "download_mb": 306.4,
       "license": "Apache-2.0",
       "requires_acceptance": false
+    },
+    "qwen2.5-7b-instruct": {
+      "role": "Multilingual to English translation (default translator), context-aware",
+      "source": "huggingface",
+      "repo_id": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+      "revision": "bb5d59e06d9551d752d08b292a50eb208b07ab1f",
+      "allow_patterns": [
+        "LICENSE",
+        "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+        "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf"
+      ],
+      "download_mb": 4683.1,
+      "license": "Apache-2.0",
+      "requires_acceptance": false,
+      "notes": "Q4_K_M quantisation, run with llama-cpp-python on CPU"
     },
     "xtts-v2": {
       "role": "Zero-shot cross-lingual voice cloning TTS",
