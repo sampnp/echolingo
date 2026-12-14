@@ -16,3 +16,8 @@ Factual record required by the plan: commands run, observed outcomes, measuremen
 **Open blockers**
 - FFmpeg needs installing.
 - No consenting Japanese speech fixture yet (V02).
+
+## 2026-12-15 — Step 1: Scope revision
+
+- Removed the web application (original V18–V20) from `docs/PLAN.md`; replaced with a command-line tool, a resumable job folder and output/privacy requirements.
+- Updated the candidate stack: Whisper medium/large-v3 for transcription, a dedicated local Japanese→English text translation model with Whisper `translate` as baseline, and an MIT-licensed voice model as a comparison for XTTS-v2.
