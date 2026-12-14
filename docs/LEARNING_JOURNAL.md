@@ -136,3 +136,78 @@ uv sync
 uv run python scripts/check_env.py
 uv run python scripts/download_models.py --accept-xtts-license
 ```
+
+---
+
+## Step 3 (V03) — The first working prototype
+
+### What we built
+One command takes a Japanese video and produces English speech in the original speakers' voices:
+
+```powershell
+uv run python -m echolingo.prototype fixtures/private/clip01.mp4 --speakers 2
+```
+
+The pipeline, one module per job:
+
+```
+clip01.mp4
+  │  media.py        validate with ffprobe, decode to lossless WAV with ffmpeg
+  ▼
+original.wav ──► mono16k.wav
+  │  speakers.py     Silero VAD: where is speech?   ECAPA: whose voice is it?
+  ▼                  pick clean reference clips per speaker, hold one clip back
+  │  asr.py          Whisper: Japanese speech → Japanese text (+ word timestamps)
+  ▼
+Japanese lines (who said what, when)
+  │  mt.py           opus-mt: Japanese text → English text
+  ▼
+English lines
+  │  tts_xtts.py     XTTS-v2: English text + speaker's reference audio → English speech
+  │                  Whisper listens to every take; bad takes are regenerated
+  ▼
+line WAVs ──► placed near their original start times ──► english_voice_AI-generated.wav
+  │  media.py        ffmpeg puts the new audio under the original video
+  ▼
+dubbed_english_AI-generated.mp4  +  report.json / report.md
+```
+
+`prototype.py` runs these stages in order, inside a `Profiler`, which records time and memory for each one.
+
+### Concepts
+
+**Sample rate.** Digital audio is a list of loudness measurements, *samples*. 16,000 samples per second (16 kHz) is enough for speech recognition; XTTS outputs 24 kHz; music is usually 44.1 kHz. Each model expects a particular rate, so we keep one lossless original and make a model-specific copy for each stage. *Lossless* (WAV, float32) means no quality is lost when it's re-saved, unlike MP3.
+
+**Voice activity detection (VAD).** Silero VAD is a tiny model that marks each moment as "speech" or "not speech". It found 16 speech regions in the clip. VAD does **not** remove music; separating sources is Demucs' job.
+
+**Speaker embeddings and cosine similarity.** ECAPA-TDNN turns a voice clip into 192 numbers, a point in "voice space". Clips of the same person land close together. *Cosine similarity* measures how close: 1.0 means the same direction, 0 means unrelated. In our clip, the barista's lines scored about 0.58 with each other and only 0.11 against the customer's lines. That's how we discovered there were two speakers.
+
+**Clustering (k-means).** To split regions into *k* voices automatically: start with *k* centre points, assign every region to its nearest centre, move each centre to the average of its members, and repeat until nothing changes. Short regions (under 1 s) give unreliable embeddings, so the centres are computed from longer ones, and short regions simply join the nearest centre. This is a simple form of *speaker diarization* ("who spoke when").
+
+**Word timestamps.** Whisper can report when each word starts and ends. We use these to cut its sentences into lines wherever the speaker changes, so each line can be spoken in the right voice.
+
+**Zero-shot voice cloning (XTTS-v2).** No training happens. XTTS listens to the reference audio once and compresses it into *conditioning latents*: a numeric summary of how the voice sounds. Every English sentence is then generated "in the style of" those latents. The model never changes; only its input does.
+
+**Held-out reference.** For each speaker we hold back one clip that XTTS never hears. Comparing the generated English with that unseen clip is a fairer resemblance test than comparing with the audio XTTS copied from. It's the same reason exams don't reuse homework questions.
+
+**Sampling, seeds and retries.** XTTS generates speech token by token, picking each one with some randomness (controlled by *temperature*). That's why it sounds natural, but occasionally it rambles or garbles a sentence. A *seed* fixes the random choices, so the same seed gives the same audio (runs 2 and 3 matched exactly). If a take is bad, a different seed gives a different take. Our verifier lets Whisper listen to each take and computes the *word error rate*: (substitutions + deletions + insertions) ÷ reference words. If WER > 0.2, or the duration is implausible, we retry up to 3 times. This turned an overall WER of 0.075 into 0.000.
+
+**Real-time factor (RTF).** Generation seconds ÷ audio seconds. We separate pure XTTS time (RTF about 3.4–4.1 here) from time spent loading models and verifying, so each number means one thing.
+
+**Never change speech speed to fit.** Each English line is placed at its original start time, or just after the previous line if they would overlap. If the English runs longer than the video, the last video frame is frozen; if it's shorter, the audio is padded with silence. That's why the output is labelled a *dub*, not lip-synced.
+
+**Proving "offline".** Setting `HF_HUB_OFFLINE=1` asks libraries to stay offline. `scripts/run_offline.py` goes further: it replaces Python's `socket.connect` so *any* internet connection raises an error. The run finished with 0 blocked attempts. That's evidence, not a promise.
+
+### What the measurements told us
+- Speech recognition and voice cloning work well: Whisper understood 100% of the English it heard back.
+- Voice resemblance is real but partial: generated-vs-real similarity is 0.47–0.50, against 0.17 for a different person and 0.52–0.74 for the real person.
+- **Translation is the weak link.** opus-mt turned アイスコーヒー into "ice cream coffee". Whisper's direct translation did better in places but merged lines. That's the next thing to improve.
+
+### Ethics note
+The clip is a public video of people who did not consent to voice cloning. You chose to use it for a private experiment, so its outputs stay on your laptop. For anything you publish, use a voice whose owner has agreed, such as your own.
+
+### Problems we hit
+1. **`UnicodeEncodeError` printing Japanese.** The Windows console uses the old cp1252 encoding. Fix: `sys.stdout.reconfigure(encoding="utf-8")`.
+2. **A garbled line ("Can I bidet?").** Found by having the computer *listen* to its own output. Fixed with verification and retries.
+3. **`_free()` didn't free memory.** `del x` inside a helper function only deletes the helper's own name for the object. The model stays alive while the caller still holds a reference. Fix: `del model` where it was created, then `gc.collect()`.
+4. **A wrong similarity reference.** The first version took the audio *span* from the first to the last reference clip, which in a dialogue includes the other speaker. Fix: embed exactly the audio XTTS was conditioned on.

@@ -25,7 +25,25 @@ uv run python scripts/check_env.py
 uv run python scripts/download_models.py --accept-xtts-license
 ```
 
-After step 4 everything runs offline. Model details and licences: [docs/MODELS.md](docs/MODELS.md).
+After step 4 everything runs offline.
+
+## Usage
+
+```powershell
+# Japanese audio or video (max 60 s) -> English speech in the same voice
+uv run python -m echolingo.prototype path\to\clip.mp4
+
+# Dialogue with two speakers, pause to edit the English before synthesis
+uv run python -m echolingo.prototype path\to\clip.mp4 --speakers 2 --review
+
+# Background music: separate vocals first, remix the music under the English voice
+uv run python -m echolingo.prototype path\to\clip.mp4 --music
+
+# Same as above with every network connection blocked (proves offline operation)
+uv run python scripts/run_offline.py path\to\clip.mp4
+```
+
+Each run writes a job folder under `jobs\` containing the Japanese transcript, English translation, reference clips, `english_voice_AI-generated.wav`, the dubbed MP4 (for video input) and `report.md` / `report.json` with stage timings, peak memory and quality checks. Model details and licences: [docs/MODELS.md](docs/MODELS.md).
 
 ## Status
 
